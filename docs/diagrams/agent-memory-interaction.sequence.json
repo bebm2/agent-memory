@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Agent Memory Interaction Flow",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/agent-memory-interaction.sequence.html",
+    "viewBox": [1160, 1120],
+    "quality_profile": "showcase",
+    "column_fit": "spread",
+    "views": [
+      { "id": "remember", "label": "写入记忆", "focus": ["caller", "manager", "policy", "store", "database"], "note": "DefaultMemoryManager 先做权限检查，再由 Store 在一个事务内写入记录和 Outbox。" },
+      { "id": "recall", "label": "召回快照", "focus": ["caller", "manager", "store", "database"], "note": "召回读取 watermark、记录和关系，并通过前后 watermark 判断快照是否稳定。" },
+      { "id": "delivery", "label": "事件投递", "focus": ["worker", "delivery", "database", "publisher", "consumer", "ledger"], "note": "投递由接入方主动驱动；claim lease、发布确认和消费去重分别落库。" }
+    ]
+  },
+  "participants": [
+    { "id": "caller", "type": "external", "label": "Agent" },
+    { "id": "manager", "type": "backend", "label": "Manager" },
+    { "id": "policy", "type": "security", "label": "AccessPolicy" },
+    { "id": "store", "type": "backend", "label": "MemoryStore" },
+    { "id": "database", "type": "database", "label": "Memory DB" },
+    { "id": "worker", "type": "external", "label": "Outbox Worker" },
+    { "id": "delivery", "type": "backend", "label": "Delivery" },
+    { "id": "publisher", "type": "messagebus", "label": "Publisher" },
+    { "id": "consumer", "type": "external", "label": "Consumer" },
+    { "id": "ledger", "type": "backend", "label": "Ledger" }
+  ],
+  "segments": [
+    { "from": 150, "to": 442, "label": "业务写入" },
+    { "from": 478, "to": 694, "label": "稳定召回" },
+    { "from": 730, "to": 1040, "label": "Outbox 投递与消费" }
+  ],
+  "messages": [
+    { "from": "caller", "to": "manager", "y": 178, "label": "remember(namespace, input)", "variant": "emphasis" },
+    { "from": "manager", "to": "policy", "y": 220, "label": "canWrite(actor, target)", "variant": "security" },
+    { "from": "policy", "to": "manager", "y": 262, "label": "ALLOW / DENY", "variant": "return" },
+    { "from": "manager", "to": "store", "y": 304, "label": "append(MemoryRecord)", "variant": "emphasis" },
+    { "from": "store", "to": "database", "y": 346, "label": "同一事务：record + watermark + outbox_event", "variant": "emphasis" },
+    { "from": "database", "to": "store", "y": 388, "label": "commit / rollback", "variant": "return" },
+    { "from": "store", "to": "manager", "y": 430, "label": "MemoryRecord", "variant": "return" },
+    { "from": "manager", "to": "caller", "y": 452, "label": "返回 Record", "variant": "return" },
+    { "from": "caller", "to": "manager", "y": 500, "label": "recall(namespace, query)", "variant": "emphasis" },
+    { "from": "manager", "to": "store", "y": 542, "label": "watermark + query pages + relations", "variant": "default" },
+    { "from": "store", "to": "database", "y": 584, "label": "Namespace 条件下读取快照", "variant": "default" },
+    { "from": "database", "to": "store", "y": 626, "label": "records + relations + watermark", "variant": "return" },
+    { "from": "store", "to": "manager", "y": 668, "label": "project effective view", "variant": "default" },
+    { "from": "manager", "to": "caller", "y": 710, "label": "RecallResult / retry if watermark changed", "variant": "return" },
+    { "from": "worker", "to": "delivery", "y": 758, "label": "claim(workerId, limit, now)", "variant": "emphasis" },
+    { "from": "delivery", "to": "database", "y": 800, "label": "claim pending / expired rows", "variant": "emphasis" },
+    { "from": "database", "to": "delivery", "y": 842, "label": "CLAIMED + lease token", "variant": "return" },
+    { "from": "delivery", "to": "publisher", "y": 884, "label": "publish(OutboxMessage)", "variant": "emphasis" },
+    { "from": "publisher", "to": "consumer", "y": 926, "label": "Broker delivery", "variant": "dashed" },
+    { "from": "consumer", "to": "ledger", "y": 968, "label": "begin(consumerId, eventId)", "variant": "security" },
+    { "from": "ledger", "to": "consumer", "y": 1010, "label": "true：执行副作用 / false：跳过重复", "variant": "return" },
+    { "from": "delivery", "to": "database", "y": 1028, "label": "CONFIRMED -> PUBLISHED；失败 -> retry / DEAD_LETTER", "variant": "default" }
+  ],
+  "activations": [
+    { "participant": "manager", "from": 172, "to": 458, "type": "backend" },
+    { "participant": "policy", "from": 214, "to": 270, "type": "security" },
+    { "participant": "store", "from": 298, "to": 438, "type": "backend" },
+    { "participant": "database", "from": 340, "to": 396, "type": "database" },
+    { "participant": "manager", "from": 494, "to": 716, "type": "backend" },
+    { "participant": "store", "from": 536, "to": 674, "type": "backend" },
+    { "participant": "database", "from": 578, "to": 634, "type": "database" },
+    { "participant": "delivery", "from": 752, "to": 1060, "type": "backend" },
+    { "participant": "database", "from": 794, "to": 850, "type": "database" },
+    { "participant": "publisher", "from": 878, "to": 894, "type": "messagebus" },
+    { "participant": "consumer", "from": 920, "to": 1018, "type": "external" },
+    { "participant": "ledger", "from": 962, "to": 1018, "type": "backend" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "业务入口", "items": ["业务方只需调用 MemoryManager", "Namespace 是租户与上下文隔离边界", "默认策略先授权再写入或召回"] },
+    { "dot": "violet", "title": "一致性保证", "items": ["记录、关系、水位和 Outbox 使用显式事务", "相同记忆重放幂等，不同内容产生冲突", "召回用前后 watermark 判断快照稳定性"] },
+    { "dot": "orange", "title": "事件可靠性", "items": ["Worker 主动 claim，租约过期后可恢复", "只有 CONFIRMED 才标记 PUBLISHED", "消费者使用 consumerId + eventId 防重复副作用"] }
+  ]
+}
